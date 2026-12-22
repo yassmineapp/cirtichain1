@@ -1,18 +1,73 @@
-## Partie 8 – Comparaison avant / après
+## Partie 1 – Un conteneur sans root
 
-| Outil   | Avant                               | Après                                                   |
-|---------|-------------------------------------|---------------------------------------------------------|
-| Bandit  | 4 alertes (High 1, Medium 1, Low 2) | No issues identified                                    |
-| Semgrep | 13 findings                         | 12 findings : configuration (Dockerfile, k8s, pipeline) |
-| ZAP     | Medium 3 · Low 6 · Info 3           | Medium 2 · Low 5 · Info 4                               |
+| Vérification                   | Avant     | Après     |
+|--------------------------------|-----------|-----------|
+| docker compose exec web whoami | root      | appuser   |
+| Page http://localhost:5000     | Fonctionne | Fonctionne |
 
-| Faille                         | Avant                        | Après                          | Commit  |
-|--------------------------------|------------------------------|--------------------------------|---------|
-| 1 – XSS                        | Script exécuté               | Texte échappé                  | f581187 |
-| 2 – Suppression sans connexion | CC-2026-0001 supprimée       | 405 Method Not Allowed         | f581187 |
-| 3 – Secrets dans le code       | admin123 et dev dans le code | Dans .env, hors de Git         | f581187 |
-| 4 – Mode debug                 | Werkzeug, Debugger PIN       | Gunicorn                       | f581187 |
-| 5 – Essais illimités           | 11 essais sans blocage       | 429 au 6e essai                | f581187 |
-| 6 – Pas de jeton CSRF          | Formulaires sans jeton       | Jeton présent, 400 sans jeton  | f581187 |
+Problème : le conteneur tournait en root. Un pirate qui prend le contrôle
+de l'application aurait eu tous les droits dans le conteneur.
 
-Restent pour le TP 4 : conteneur en root, sécurité des Pods Kubernetes, épinglage des actions GitHub.
+Correction : dans le Dockerfile, création de l'utilisateur appuser (uid 1000),
+puis instruction USER appuser avant la commande de démarrage.
+
+## Partie 2 – Scan de l'image avec Trivy
+
+| Gravité   | Avant  | Après  |
+|-----------|--------|--------|
+| CRITICAL  | 0      | 0      |
+| HIGH      | 56     | 47     |
+| **Total** | **56** | **47** |
+
+Corrections :
+
+- paquets Debian mis à jour (apt-get upgrade) ;
+- pip supprimé de l'image après l'installation des bibliothèques ;
+- versions Python fixées avec == dans requirements.txt.
+
+Les 47 failles restantes viennent des paquets Debian, pas du code de CertiChain.
+
+Rapports complets : rapports/trivy-avant.txt et rapports/trivy-apres.txt
+
+## Partie 3 – Dépendances Python avec pip-audit
+
+| Vérification                | Résultat                       |
+|-----------------------------|--------------------------------|
+| Bibliothèques analysées     | 5, et leurs dépendances        |
+| Versions fixées avec ==     | Oui                            |
+| Failles connues             | No known vulnerabilities found |
+
+Intérêt : une version exacte donne la même bibliothèque à chaque construction,
+et pip-audit sait précisément quelle version vérifier.
+
+Rapport complet : rapports/pip-audit.txt
+
+## Partie 4 – Durcissement Kubernetes
+
+| Protection          | Avant              | Après                             |
+|---------------------|--------------------|-----------------------------------|
+| Utilisateur         | root               | appuser (web), uid 999 (redis)    |
+| Système de fichiers | Écriture partout   | Lecture seule, sauf /tmp et /data |
+| Droits Linux        | Droits par défaut  | Tous retirés (drop ALL)           |
+| Ressources          | Aucune limite      | CPU et mémoire limités            |
+| Mots de passe       | Absents du cluster | Secret certichain-secrets         |
+| Accès à Redis       | Tous les Pods      | Seulement app: web, port 6379     |
+
+Test de la NetworkPolicy : un Pod sans l'étiquette app: web est bloqué,
+un Pod avec l'étiquette app: web reçoit PONG.
+
+## Partie 5 – Pipeline sécurisé
+
+| Protection     | Avant                      | Après                                      |
+|----------------|----------------------------|--------------------------------------------|
+| Actions GitHub | Versions modifiables (@v4) | Épinglées par SHA                          |
+| Permissions    | Réglage par défaut         | contents: read                             |
+| Contrôles      | Aucun                      | Semgrep, Bandit, pip-audit, Trivy          |
+| Publication    | À chaque push sur main     | Sur main, si le job securite est vert      |
+| Mises à jour   | À la main                  | Dependabot, chaque semaine (délai 7 jours) |
+
+Faux positif exclu : la règle Semgrep django-no-csrf-token signale les 3 formulaires.
+Elle cherche la syntaxe de Django. CertiChain utilise Flask-WTF, et chaque formulaire
+contient bien {{ csrf_token() }}.
+
+Trivy ignore les failles sans correctif (--ignore-unfixed) : elles sont suivies dans ce rapport.

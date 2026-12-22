@@ -1,0 +1,5 @@
+# Liste des bibliothèques Python à installer dans l'image Docker
+# (lue par la ligne "RUN pip install -r requirements.txt" du Dockerfile)
+
+flask>=3.0   # cadre web : crée l'application, les pages et les adresses (routes)
+redis>=5.0   # client Redis : permet à l'application de lire et d'écrire dans la base de données

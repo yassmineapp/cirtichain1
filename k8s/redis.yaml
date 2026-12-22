@@ -1,14 +1,16 @@
-# --- 1. Le stockage : une demande de 1 Go qui survit aux Pods ---
+# redis.yaml : la base de données Redis dans Kubernetes
+
+# --- 1. Le stockage : 1 Go qui survit aux Pods ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: redis-data
 spec:
   accessModes:
-    - ReadWriteOnce          # un seul nœud peut écrire à la fois
+    - ReadWriteOnce                  # un seul nœud peut écrire à la fois
   resources:
     requests:
-      storage: 1Gi           # taille demandée
+      storage: 1Gi
 ---
 # --- 2. Le Deployment : garde 1 Pod Redis en vie ---
 apiVersion: apps/v1
@@ -16,39 +18,59 @@ kind: Deployment
 metadata:
   name: redis
 spec:
-  replicas: 1                # une seule copie : une base ne se multiplie pas comme une appli web
+  replicas: 1                        # une seule copie de la base
   strategy:
-    type: Recreate           # arrêter l'ancien Pod avant d'en créer un nouveau (un seul peut écrire)
+    type: Recreate                   # arrêter l'ancien Pod avant d'en créer un nouveau
   selector:
     matchLabels:
-      app: redis             # le Deployment gère les Pods qui portent cette étiquette
-  template:                  # le modèle des Pods à créer
+      app: redis
+  template:
     metadata:
       labels:
-        app: redis           # l'étiquette posée sur chaque Pod
+        app: redis                   # étiquette utilisée par le Service et la NetworkPolicy
     spec:
+      automountServiceAccountToken: false   # TP 4 : Redis n'a pas besoin de parler à Kubernetes
+      securityContext:
+        fsGroup: 1000                # TP 4 : le groupe redis peut écrire dans /data
       containers:
         - name: redis
           image: redis:7-alpine
           args: ["redis-server", "--appendonly", "yes"]   # écrire chaque changement sur le disque
           ports:
             - containerPort: 6379
+          securityContext:           # TP 4 : le conteneur sans droits inutiles
+            runAsNonRoot: true
+            runAsUser: 999           # l'utilisateur redis de l'image officielle
+            runAsGroup: 1000         # le groupe redis de l'image officielle
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true      # seul /data reste modifiable
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:                 # TP 4 : minimum garanti et maximum autorisé
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
           volumeMounts:
             - name: data
-              mountPath: /data      # Redis écrit ses données dans /data
+              mountPath: /data       # Redis écrit ses données ici
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: redis-data   # branche la demande de stockage définie plus haut
+            claimName: redis-data
 ---
 # --- 3. Le Service : le nom « redis » sur le réseau du cluster ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: redis                # l'application cherche REDIS_HOST=redis : c'est ce nom
+  name: redis
 spec:
   selector:
-    app: redis               # envoie le trafic vers les Pods étiquetés app: redis
+    app: redis
   ports:
-    - port: 6379             # port du Service
-      targetPort: 6379       # port du conteneur
+    - port: 6379
+      targetPort: 6379

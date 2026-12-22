@@ -1,0 +1,19 @@
+# networkpolicy.yaml : qui a le droit de parler à Redis ?
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-acces-web
+spec:
+  podSelector:
+    matchLabels:
+      app: redis                     # la règle protège le Pod Redis
+  policyTypes:
+    - Ingress                        # elle concerne les connexions qui arrivent
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: web               # seuls les Pods web peuvent entrer
+      ports:
+        - protocol: TCP
+          port: 6379                 # et seulement sur le port de Redis

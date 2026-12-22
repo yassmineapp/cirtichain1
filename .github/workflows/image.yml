@@ -1,28 +1,88 @@
-# image.yml : construire et publier l'image à chaque push sur main
+# image.yml : vérifier la sécurité, puis construire et publier l'image
 name: Image Docker
 
 on:
   push:
-    branches: [main]               # se déclenche à chaque push (ou fusion de Pull Request) sur main
+    branches: ["**"]               # à chaque push, sur toutes les branches
+
+# TP 4 : par défaut, le pipeline peut seulement LIRE le code, rien d'autre
+permissions:
+  contents: read
 
 jobs:
-  image:
-    runs-on: ubuntu-latest         # une machine Linux fournie par GitHub, effacée après chaque exécution
+  # ---------------------------------------------------------------
+  # Job 1 : la quality gate. Une seule étape rouge, et tout s'arrête.
+  # ---------------------------------------------------------------
+  securite:
+    runs-on: ubuntu-latest
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false   # ne pas laisser le jeton GitHub sur la machine
+
+      # La règle exclue est faite pour Django ; CertiChain utilise Flask-WTF (faux positif)
+      - name: Semgrep (code et configuration)
+        run: >
+          pipx run semgrep==1.189.0 scan
+          --config auto
+          --error
+          --exclude rapports
+          --exclude-rule python.django.security.django-no-csrf-token.django-no-csrf-token
+
+      - name: Bandit (code Python)
+        run: pipx run bandit==1.9.4 -r . -x ./rapports
+
+      - name: pip-audit (dépendances Python)
+        run: pipx run pip-audit==2.10.1 -r requirements.txt
+
+      - name: Construire l'image à analyser
+        run: docker build -t certichain-web:test .
+
+      - name: Trivy (image)
+        run: >
+          docker run --rm
+          -v /var/run/docker.sock:/var/run/docker.sock
+          aquasec/trivy:0.76.2 image
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --exit-code 1
+          certichain-web:test
+
+  # ---------------------------------------------------------------
+  # Job 2 : construire l'image, et la publier seulement depuis main
+  # ---------------------------------------------------------------
+  image:
+    needs: securite                # ne démarre que si le job securite est vert
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Se connecter à Docker Hub
-        uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}   # lus dans les secrets du dépôt, jamais écrits ici
+          username: ${{ secrets.DOCKERHUB_USERNAME }}   # lus dans les secrets du dépôt
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Préparer la construction
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Construire et publier l'image
-        uses: docker/build-push-action@v6
+      - name: Construire l'image sans la publier (branches de travail)
+        if: github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          tags: certichain-web:verification
+
+      - name: Construire et publier l'image (main)
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true

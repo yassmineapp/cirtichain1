@@ -1,48 +1,78 @@
+# web.yaml : l'application CertiChain dans Kubernetes
+
 # --- 1. Le Deployment : 3 copies de l'application ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
 spec:
-  replicas: 3                # Kubernetes garde toujours 3 Pods web en vie
+  replicas: 3                        # Kubernetes garde toujours 3 Pods web en vie
   selector:
     matchLabels:
       app: web
   template:
     metadata:
       labels:
-        app: web
+        app: web                     # étiquette utilisée par le Service et la NetworkPolicy
     spec:
+      automountServiceAccountToken: false   # TP 4 : l'application n'a pas besoin de parler à Kubernetes
       containers:
         - name: web
-          image: <compte-dockerhub>/certichain-web:<identifiant-du-commit>   # image publiée sur Docker Hub par le pipeline (partie 7)
-          imagePullPolicy: IfNotPresent  # la télécharger depuis Docker Hub seulement si le cluster ne l'a pas déjà
+          image: certichain-web:v3.0        # TP 4 : l'image non-root construite sur le PC
+          imagePullPolicy: IfNotPresent     # utiliser l'image locale
           ports:
             - containerPort: 5000
           env:
             - name: REDIS_HOST
               value: redis           # le nom du Service Redis
+            - name: HOME
+              value: /tmp            # TP 4 : Gunicorn range ses fichiers dans /tmp
+          envFrom:                   # TP 4 : SECRET_KEY et ADMIN_PASSWORD viennent du Secret
+            - secretRef:
+                name: certichain-secrets
+          securityContext:           # TP 4 : le conteneur sans droits inutiles
+            runAsNonRoot: true       # refuser de démarrer en root
+            runAsUser: 1000          # appuser, créé dans le Dockerfile
+            allowPrivilegeEscalation: false   # impossible de gagner des droits
+            readOnlyRootFilesystem: true      # fichiers du conteneur en lecture seule
+            capabilities:
+              drop: ["ALL"]          # retirer les pouvoirs spéciaux de Linux
+            seccompProfile:
+              type: RuntimeDefault   # bloquer les appels système dangereux
+          resources:                 # TP 4 : minimum garanti et maximum autorisé
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp        # TP 4 : le seul dossier modifiable
           readinessProbe:            # « prêt à recevoir des visiteurs ? »
             httpGet:
               path: /health
               port: 5000
             initialDelaySeconds: 3
             periodSeconds: 5
-          livenessProbe:             # « toujours vivant ? » sinon Kubernetes redémarre le conteneur
+          livenessProbe:             # « toujours vivant ? »
             httpGet:
               path: /health
               port: 5000
             initialDelaySeconds: 10
             periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir: {}               # un dossier vide, effacé avec le Pod
 ---
-# --- 2. Le Service : un nom et une adresse stables devant les 3 Pods ---
+# --- 2. Le Service : une adresse stable devant les 3 Pods ---
 apiVersion: v1
 kind: Service
 metadata:
   name: web
 spec:
   selector:
-    app: web                 # répartit les visiteurs entre les Pods étiquetés app: web
+    app: web
   ports:
-    - port: 5000             # port du Service
-      targetPort: 5000       # port de Flask dans le conteneur
+    - port: 5000                     # port du Service
+      targetPort: 5000               # port de Gunicorn dans le conteneur
