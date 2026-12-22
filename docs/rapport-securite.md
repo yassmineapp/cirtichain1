@@ -71,3 +71,15 @@ Elle cherche la syntaxe de Django. CertiChain utilise Flask-WTF, et chaque formu
 contient bien {{ csrf_token() }}.
 
 Trivy ignore les failles sans correctif (--ignore-unfixed) : elles sont suivies dans ce rapport.
+
+## Partie 6 – Test de la quality gate
+
+| Élément           | Résultat                                   |
+|-------------------|--------------------------------------------|
+| Branche d'essai   | essai/gate (supprimée après le test)       |
+| Faille volontaire | Flask==2.3.1                               |
+| Détectée par      | pip-audit (PYSEC-2023-62, PYSEC-2026-2151) |
+| Job securite      | Rouge                                      |
+| Job image         | Sauté (Skipped) : aucune image publiée     |
+
+Conclusion : la quality gate bloque bien une version vulnérable avant sa publication.
