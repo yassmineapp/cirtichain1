@@ -1,0 +1,23 @@
+# dependabot.yml : GitHub surveille les mises à jour et ouvre une Pull Request
+version: 2
+updates:
+  - package-ecosystem: "pip"               # requirements.txt
+    directory: "/"
+    schedule:
+      interval: "weekly"                   # une vérification par semaine
+    cooldown:
+      default-days: 7                      # attendre 7 jours avant de proposer une nouvelle version
+
+  - package-ecosystem: "docker"            # l'image de base du Dockerfile
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "github-actions"    # les actions épinglées par SHA
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
